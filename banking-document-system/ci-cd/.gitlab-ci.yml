@@ -1,0 +1,214 @@
+##############################################################
+# GitLab CI/CD Pipeline
+#
+# Stages:
+#   1. build    — install & typecheck
+#   2. test     — placeholder for unit/integration tests
+#   3. docker   — build Docker images
+#   4. push     — push images to GitLab Container Registry
+#   5. deploy   — trigger ArgoCD sync to Kubernetes
+#
+# Variables to set in GitLab → Settings → CI/CD → Variables:
+#   DOCKER_REGISTRY   → registry.gitlab.com
+#   REGISTRY_USER     → your GitLab username
+#   REGISTRY_PASSWORD → your GitLab access token
+#   ARGOCD_SERVER     → argocd.yourdomain.com
+#   ARGOCD_TOKEN      → ArgoCD API token
+##############################################################
+
+image: node:20-alpine
+
+variables:
+  DOCKER_REGISTRY: "registry.gitlab.com"
+  IMAGE_PREFIX: "$DOCKER_REGISTRY/$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME"
+  DOCKER_DRIVER: overlay2
+
+stages:
+  - build
+  - test
+  - docker-build
+  - docker-push
+  - deploy
+
+# ── Templates ────────────────────────────────────────────────
+
+.service-build: &service-build
+  stage: build
+  script:
+    - cd backend/$SERVICE_NAME
+    - npm ci --omit=dev
+  cache:
+    paths:
+      - backend/$SERVICE_NAME/node_modules/
+
+.docker-build-template: &docker-build
+  stage: docker-build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD" "$DOCKER_REGISTRY"
+  script:
+    - |
+      docker build \
+        -t "$IMAGE_PREFIX/$SERVICE_NAME:$CI_COMMIT_SHORT_SHA" \
+        -t "$IMAGE_PREFIX/$SERVICE_NAME:latest" \
+        ./backend/$SERVICE_NAME
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+.docker-push-template: &docker-push
+  stage: docker-push
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD" "$DOCKER_REGISTRY"
+  script:
+    - docker push "$IMAGE_PREFIX/$SERVICE_NAME:$CI_COMMIT_SHORT_SHA"
+    - docker push "$IMAGE_PREFIX/$SERVICE_NAME:latest"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ── Stage 1: Build ───────────────────────────────────────────
+
+build:api-gateway:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: api-gateway
+
+build:upload-service:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: upload-service
+
+build:ocr-service:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: ocr-service
+
+build:verification-service:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: verification-service
+
+build:qr-service:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: qr-service
+
+build:notification-service:
+  <<: *service-build
+  variables:
+    SERVICE_NAME: notification-service
+
+# ── Stage 2: Test ─────────────────────────────────────────────
+
+test:services:
+  stage: test
+  script:
+    - echo "Run unit tests here"
+    - echo "Add: npm test in each service"
+    # Example with Jest:
+    # - cd backend/upload-service && npm test
+  allow_failure: false
+
+# ── Stage 3: Docker Build ────────────────────────────────────
+
+docker:api-gateway:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: api-gateway
+
+docker:upload-service:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: upload-service
+
+docker:ocr-service:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: ocr-service
+
+docker:verification-service:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: verification-service
+
+docker:qr-service:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: qr-service
+
+docker:notification-service:
+  <<: *docker-build
+  variables:
+    SERVICE_NAME: notification-service
+
+# ── Stage 4: Docker Push ─────────────────────────────────────
+
+push:api-gateway:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: api-gateway
+  needs: [docker:api-gateway]
+
+push:upload-service:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: upload-service
+  needs: [docker:upload-service]
+
+push:ocr-service:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: ocr-service
+  needs: [docker:ocr-service]
+
+push:verification-service:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: verification-service
+  needs: [docker:verification-service]
+
+push:qr-service:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: qr-service
+  needs: [docker:qr-service]
+
+push:notification-service:
+  <<: *docker-push
+  variables:
+    SERVICE_NAME: notification-service
+  needs: [docker:notification-service]
+
+# ── Stage 5: Deploy via ArgoCD ───────────────────────────────
+
+deploy:production:
+  stage: deploy
+  image: argoproj/argocd:latest
+  script:
+    - |
+      argocd app sync banking-document-system \
+        --server "$ARGOCD_SERVER" \
+        --auth-token "$ARGOCD_TOKEN" \
+        --insecure
+    - |
+      argocd app wait banking-document-system \
+        --server "$ARGOCD_SERVER" \
+        --auth-token "$ARGOCD_TOKEN" \
+        --insecure \
+        --timeout 300
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs:
+    - push:api-gateway
+    - push:upload-service
+    - push:ocr-service
+    - push:verification-service
+    - push:qr-service
+    - push:notification-service
+  environment:
+    name: production
+    url: https://bankverify.yourdomain.com

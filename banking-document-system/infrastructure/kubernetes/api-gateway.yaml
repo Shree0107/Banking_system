@@ -1,0 +1,59 @@
+##############################################################
+# API Gateway — Kubernetes Deployment + Service
+# Exposed via LoadBalancer (or Ingress in production)
+##############################################################
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: banking-docs
+  labels:
+    app: api-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+        - name: api-gateway
+          image: your-registry/api-gateway:latest   # replace with your registry
+          ports:
+            - containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: UPLOAD_SERVICE_URL
+              value: "http://upload-service:8080"
+            - name: QR_SERVICE_URL
+              value: "http://qr-service:6000"
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "100m"
+            limits:
+              memory: "128Mi"
+              cpu: "250m"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: banking-docs
+spec:
+  type: LoadBalancer   # change to ClusterIP + Ingress in production
+  selector:
+    app: api-gateway
+  ports:
+    - port: 80
+      targetPort: 3000

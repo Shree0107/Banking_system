@@ -1,0 +1,47 @@
+##############################################################
+# ArgoCD Application — GitOps Continuous Deployment
+#
+# ArgoCD watches your Git repo and automatically syncs
+# Kubernetes manifests to your cluster.
+#
+# Prerequisites:
+#   1. ArgoCD installed: kubectl apply -n argocd -f \
+#        https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+#   2. ArgoCD CLI: brew install argocd
+#   3. Login: argocd login localhost:8080 --username admin
+#
+# Apply: kubectl apply -f application.yaml -n argocd
+##############################################################
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: banking-document-system
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: banking-document-system
+spec:
+  project: default
+
+  # ── Source: your GitLab repository ─────────────────────────
+  source:
+    repoURL: https://gitlab.com/your-username/banking-document-system.git
+    targetRevision: main
+    path: infrastructure/kubernetes  # folder containing all YAML manifests
+
+  # ── Destination: your Kubernetes cluster ───────────────────
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: banking-docs
+
+  # ── Sync policy ─────────────────────────────────────────────
+  syncPolicy:
+    automated:
+      prune: true      # delete resources removed from Git
+      selfHeal: true   # re-apply if someone manually changes cluster state
+    syncOptions:
+      - CreateNamespace=true   # create banking-docs namespace if missing
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+
+  # ── Health checks ────────────────────────────────────────────
+  revisionHistoryLimit: 5

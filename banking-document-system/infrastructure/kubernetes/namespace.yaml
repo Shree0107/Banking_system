@@ -1,0 +1,12 @@
+##############################################################
+# Kubernetes Namespace
+# Isolates all banking-document-system resources.
+# Apply first: kubectl apply -f namespace.yaml
+##############################################################
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: banking-docs
+  labels:
+    app.kubernetes.io/part-of: banking-document-system
+    environment: production

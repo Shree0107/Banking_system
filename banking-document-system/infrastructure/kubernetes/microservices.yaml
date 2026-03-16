@@ -1,0 +1,280 @@
+##############################################################
+# All Microservices — Deployments + Services
+# (upload, ocr, verification, qr-code, notification)
+##############################################################
+
+# ── Upload Service ──────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: upload-service
+  namespace: banking-docs
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: upload-service
+  template:
+    metadata:
+      labels:
+        app: upload-service
+    spec:
+      containers:
+        - name: upload-service
+          image: your-registry/upload-service:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DATABASE_URL
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits:   { memory: "256Mi", cpu: "500m" }
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 10
+          volumeMounts:
+            - name: uploads-storage
+              mountPath: /app/uploads
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: upload-service
+  namespace: banking-docs
+spec:
+  selector:
+    app: upload-service
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads-pvc
+  namespace: banking-docs
+spec:
+  accessModes: [ReadWriteMany]  # shared across replicas
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# ── OCR Service ─────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ocr-service
+  namespace: banking-docs
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ocr-service
+  template:
+    metadata:
+      labels:
+        app: ocr-service
+    spec:
+      containers:
+        - name: ocr-service
+          image: your-registry/ocr-service:latest
+          ports:
+            - containerPort: 5000
+          env:
+            - name: PORT
+              value: "5000"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+          resources:
+            requests: { memory: "256Mi", cpu: "250m" }
+            limits:   { memory: "512Mi", cpu: "1000m" }
+          volumeMounts:
+            - name: uploads-storage
+              mountPath: /app/uploads
+              readOnly: true
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ocr-service
+  namespace: banking-docs
+spec:
+  selector:
+    app: ocr-service
+  ports:
+    - port: 5000
+      targetPort: 5000
+
+---
+# ── Verification Service ────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: verification-service
+  namespace: banking-docs
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: verification-service
+  template:
+    metadata:
+      labels:
+        app: verification-service
+    spec:
+      containers:
+        - name: verification-service
+          image: your-registry/verification-service:latest
+          ports:
+            - containerPort: 7000
+          env:
+            - name: PORT
+              value: "7000"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DATABASE_URL
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits:   { memory: "256Mi", cpu: "500m" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: verification-service
+  namespace: banking-docs
+spec:
+  selector:
+    app: verification-service
+  ports:
+    - port: 7000
+      targetPort: 7000
+
+---
+# ── QR Code Service ─────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qr-service
+  namespace: banking-docs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: qr-service
+  template:
+    metadata:
+      labels:
+        app: qr-service
+    spec:
+      containers:
+        - name: qr-service
+          image: your-registry/qr-service:latest
+          ports:
+            - containerPort: 6000
+          env:
+            - name: PORT
+              value: "6000"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DATABASE_URL
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits:   { memory: "256Mi", cpu: "250m" }
+          volumeMounts:
+            - name: qrcodes-storage
+              mountPath: /app/qrcodes
+      volumes:
+        - name: qrcodes-storage
+          persistentVolumeClaim:
+            claimName: qrcodes-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qr-service
+  namespace: banking-docs
+spec:
+  selector:
+    app: qr-service
+  ports:
+    - port: 6000
+      targetPort: 6000
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qrcodes-pvc
+  namespace: banking-docs
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+
+---
+# ── Notification Service ────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: banking-docs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+    spec:
+      containers:
+        - name: notification-service
+          image: your-registry/notification-service:latest
+          ports:
+            - containerPort: 7500
+          env:
+            - name: PORT
+              value: "7500"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672"
+          resources:
+            requests: { memory: "64Mi",  cpu: "50m"  }
+            limits:   { memory: "128Mi", cpu: "100m" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: banking-docs
+spec:
+  selector:
+    app: notification-service
+  ports:
+    - port: 7500
+      targetPort: 7500

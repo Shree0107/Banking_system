@@ -1,0 +1,176 @@
+<!-- Banking Document Verification — Upload Component -->
+<div class="page-wrapper">
+
+  <!-- ── Header ──────────────────────────────────────────── -->
+  <header class="header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon">🏦</span>
+        <div>
+          <h1>BankVerify</h1>
+          <p>Secure Document Verification Portal</p>
+        </div>
+      </div>
+      <span class="user-badge">User: {{ userId }}</span>
+    </div>
+  </header>
+
+  <main class="main">
+
+    <!-- ── Upload Card ─────────────────────────────────── -->
+    <section class="card upload-card">
+      <h2>Submit Document</h2>
+      <p class="subtitle">Upload your banking or identity document for automated verification.</p>
+
+      <!-- Document type selector -->
+      <div class="field">
+        <label>Document Type</label>
+        <select [(ngModel)]="documentType" [disabled]="stage === 'uploading' || stage === 'processing'">
+          <option *ngFor="let t of DOCUMENT_TYPES" [value]="t.value">{{ t.label }}</option>
+        </select>
+      </div>
+
+      <!-- Drop zone -->
+      <div
+        class="drop-zone"
+        [class.drag-over]="isDragging"
+        [class.has-file]="selectedFile"
+        (dragover)="onDragOver($event)"
+        (dragleave)="onDragLeave()"
+        (drop)="onDrop($event)"
+        (click)="fileInput.click()"
+      >
+        <input #fileInput type="file" accept=".pdf,.png,.jpg,.jpeg" (change)="onFileInput($event)" hidden />
+
+        <ng-container *ngIf="!selectedFile">
+          <div class="drop-icon">📂</div>
+          <p class="drop-text">Drag & drop your document here</p>
+          <p class="drop-hint">or click to browse files</p>
+          <p class="drop-types">PDF · PNG · JPG &bull; Max 5MB</p>
+        </ng-container>
+
+        <ng-container *ngIf="selectedFile">
+          <div class="drop-icon">📄</div>
+          <p class="file-name">{{ selectedFile.name }}</p>
+          <p class="file-size">{{ (selectedFile.size / 1024).toFixed(0) }}KB — Ready to upload</p>
+        </ng-container>
+      </div>
+
+      <!-- Error message -->
+      <div *ngIf="errorMessage" class="alert alert-error">
+        <span>❌</span> {{ errorMessage }}
+      </div>
+
+      <!-- Status message -->
+      <div *ngIf="statusMessage && !errorMessage" class="alert"
+        [ngClass]="{
+          'alert-success': stage === 'verified',
+          'alert-info':    stage === 'processing' || stage === 'uploading',
+          'alert-ready':   stage === 'selected'
+        }">
+        <span *ngIf="stage === 'verified'">✅</span>
+        <span *ngIf="stage === 'processing' || stage === 'uploading'">⏳</span>
+        <span *ngIf="stage === 'selected'">📎</span>
+        {{ statusMessage }}
+      </div>
+
+      <!-- Upload button -->
+      <button
+        class="btn btn-primary"
+        [disabled]="!selectedFile || stage === 'uploading' || stage === 'processing'"
+        (click)="upload()"
+      >
+        <span *ngIf="stage !== 'uploading' && stage !== 'processing'">Upload & Verify</span>
+        <span *ngIf="stage === 'uploading'">Uploading…</span>
+        <span *ngIf="stage === 'processing'">Processing…</span>
+      </button>
+
+      <!-- Reset button -->
+      <button *ngIf="stage === 'verified' || stage === 'rejected'"
+        class="btn btn-secondary" (click)="reset()">
+        Upload Another Document
+      </button>
+    </section>
+
+    <!-- ── QR Code Result ──────────────────────────────── -->
+    <section *ngIf="stage === 'verified' && qrCodeBase64" class="card qr-card">
+      <div class="qr-header">
+        <span class="verified-badge">✅ VERIFIED</span>
+        <h2>Verification Certificate</h2>
+        <p>Scan this QR code to confirm document authenticity.</p>
+      </div>
+
+      <img [src]="qrCodeBase64" alt="Verification QR Code" class="qr-image" />
+
+      <div class="qr-details" *ngIf="currentDocument">
+        <div class="detail-row">
+          <span class="label">Document ID</span>
+          <span class="value">{{ currentDocument.id }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="label">Type</span>
+          <span class="value">{{ currentDocument.document_type | titlecase }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="label">Verified At</span>
+          <span class="value">{{ currentDocument.verified_at | date:'medium' }}</span>
+        </div>
+      </div>
+
+      <a [href]="qrCodeBase64" download="verification-qr.png" class="btn btn-download">
+        ⬇ Download QR Code
+      </a>
+    </section>
+
+    <!-- ── Rejection Result ────────────────────────────── -->
+    <section *ngIf="stage === 'rejected'" class="card rejection-card">
+      <h2>❌ Verification Failed</h2>
+      <p class="reason">{{ errorMessage }}</p>
+      <h3>What to do:</h3>
+      <ul>
+        <li>Ensure the document is clear, well-lit, and fully visible</li>
+        <li>Use an unexpired, valid document</li>
+        <li>Do not submit the same document twice</li>
+        <li>Accepted types: Passport, National ID, Utility Bill, Bank Statement</li>
+      </ul>
+    </section>
+
+    <!-- ── Submission History ──────────────────────────── -->
+    <section class="card history-card">
+      <div class="history-header">
+        <h2>Submission History</h2>
+        <button class="btn btn-refresh" (click)="loadHistory()">↻ Refresh</button>
+      </div>
+
+      <div *ngIf="documents.length === 0" class="empty-state">
+        No submissions yet. Upload your first document above.
+      </div>
+
+      <table *ngIf="documents.length > 0" class="history-table">
+        <thead>
+          <tr>
+            <th>Document ID</th>
+            <th>Type</th>
+            <th>File</th>
+            <th>Status</th>
+            <th>Submitted</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let doc of documents">
+            <td class="doc-id">{{ doc.id.substring(0, 8) }}…</td>
+            <td>{{ doc.document_type | titlecase }}</td>
+            <td>{{ doc.original_name }}</td>
+            <td>
+              <span class="badge" [ngClass]="getStatusBadgeClass(doc.status)">
+                {{ doc.status | uppercase }}
+              </span>
+            </td>
+            <td>{{ doc.created_at | date:'short' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+  </main>
+</div>

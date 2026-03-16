@@ -1,0 +1,183 @@
+##############################################################
+# docker-compose.yml — Full local development stack
+#
+# Services:
+#   rabbitmq          - Message broker (amqp://guest:guest@localhost:5672)
+#   postgres          - PostgreSQL database
+#   api-gateway       - Port 3000 — single entry point
+#   upload-service    - Port 8080
+#   ocr-service       - Port 5000
+#   verification-service - Port 7000
+#   qr-service        - Port 6000
+#   notification-service - Port 7500
+#
+# Usage:
+#   docker-compose up --build        # start all services
+#   docker-compose up rabbitmq postgres  # start only infra
+#   docker-compose logs -f upload-service
+##############################################################
+
+version: "3.9"
+
+networks:
+  banknet:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  uploads_data:
+  qrcodes_data:
+
+services:
+
+  # ── Infrastructure ──────────────────────────────────────────
+
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # Management UI (http://localhost:15672, guest/guest)
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [banknet]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: bankuser
+      POSTGRES_PASSWORD: bankpass
+      POSTGRES_DB: bankdocs
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [banknet]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bankuser -d bankdocs"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── Microservices ───────────────────────────────────────────
+
+  api-gateway:
+    build:
+      context: ../../backend/api-gateway
+    container_name: api-gateway
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      UPLOAD_SERVICE_URL: http://upload-service:8080
+      QR_SERVICE_URL: http://qr-service:6000
+    depends_on:
+      - upload-service
+      - qr-service
+    networks: [banknet]
+    restart: on-failure
+
+  upload-service:
+    build:
+      context: ../../backend/upload-service
+    container_name: upload-service
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      DATABASE_URL: postgresql://bankuser:bankpass@postgres:5432/bankdocs
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks: [banknet]
+    restart: on-failure
+
+  ocr-service:
+    build:
+      context: ../../backend/ocr-service
+    container_name: ocr-service
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+    volumes:
+      - uploads_data:/app/uploads:ro  # read-only access to uploaded files
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [banknet]
+    restart: on-failure
+
+  verification-service:
+    build:
+      context: ../../backend/verification-service
+    container_name: verification-service
+    ports:
+      - "7000:7000"
+    environment:
+      PORT: 7000
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      DATABASE_URL: postgresql://bankuser:bankpass@postgres:5432/bankdocs
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks: [banknet]
+    restart: on-failure
+
+  qr-service:
+    build:
+      context: ../../backend/qr-service
+    container_name: qr-service
+    ports:
+      - "6000:6000"
+    environment:
+      PORT: 6000
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      DATABASE_URL: postgresql://bankuser:bankpass@postgres:5432/bankdocs
+    volumes:
+      - qrcodes_data:/app/qrcodes
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks: [banknet]
+    restart: on-failure
+
+  notification-service:
+    build:
+      context: ../../backend/notification-service
+    container_name: notification-service
+    ports:
+      - "7500:7500"
+    environment:
+      PORT: 7500
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      # Optional email settings:
+      # EMAIL_HOST: smtp.gmail.com
+      # EMAIL_PORT: 587
+      # EMAIL_USER: your@gmail.com
+      # EMAIL_PASS: your-app-password
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [banknet]
+    restart: on-failure
